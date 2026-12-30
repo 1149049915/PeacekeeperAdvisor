@@ -21,32 +21,39 @@ jobs:
           EXT=$APP/PlugIns/BroadcastExtension.appex
           mkdir -p "$EXT"
           xcrun swiftc -O -sdk "$SDK" -target arm64-apple-ios15.5 -parse-as-library -module-name PeacekeeperAdvisor PeacekeeperAdvisor/App.swift -o "$APP/PeacekeeperAdvisor" -framework SwiftUI -framework ReplayKit -framework UIKit
-          xcrun swiftc -O -sdk "$SDK" -target arm64-apple-ios15.5 -parse-as-library -application-extension -emit-library -module-name BroadcastExtension BroadcastExtension/SampleHandler.swift -o "$EXT/BroadcastExtension" -framework ReplayKit -framework Vision -framework CoreImage -Xlinker -e -Xlinker _NSExtensionMain
+          xcrun swiftc -O -sdk "$SDK" -target arm64-apple-ios15.5 -parse-as-library -application-extension -module-name BroadcastExtension BroadcastExtension/SampleHandler.swift -o "$EXT/BroadcastExtension" -framework ReplayKit -framework Vision -framework CoreImage -Xlinker -e -Xlinker _NSExtensionMain
           cp PeacekeeperAdvisor/Info.plist "$APP/Info.plist"
           cp BroadcastExtension/Info.plist "$EXT/Info.plist"
           PB=/usr/libexec/PlistBuddy
+          for PL in "$APP/Info.plist" "$EXT/Info.plist"; do
+            $PB -c 'Add :CFBundleShortVersionString string 1.0' "$PL" || true
+            $PB -c 'Add :CFBundleVersion string 1' "$PL" || true
+            $PB -c 'Add :MinimumOSVersion string 15.5' "$PL" || true
+            $PB -c 'Add :CFBundleSupportedPlatforms array' "$PL" || true
+            $PB -c 'Add :CFBundleSupportedPlatforms:0 string iPhoneOS' "$PL" || true
+            $PB -c 'Add :UIDeviceFamily array' "$PL" || true
+            $PB -c 'Add :UIDeviceFamily:0 integer 1' "$PL" || true
+            $PB -c 'Add :UIDeviceFamily:1 integer 2' "$PL" || true
+            $PB -c 'Add :LSRequiresIPhoneOS bool true' "$PL" || true
+          done
           $PB -c 'Add :CFBundleIdentifier string com.example.PeacekeeperAdvisor' "$APP/Info.plist"
           $PB -c 'Add :CFBundleExecutable string PeacekeeperAdvisor' "$APP/Info.plist"
           $PB -c 'Add :CFBundleName string PeacekeeperAdvisor' "$APP/Info.plist"
           $PB -c 'Add :CFBundlePackageType string APPL' "$APP/Info.plist"
-          $PB -c 'Add :CFBundleShortVersionString string 1.0' "$APP/Info.plist"
-          $PB -c 'Add :CFBundleVersion string 1' "$APP/Info.plist"
-          $PB -c 'Add :MinimumOSVersion string 15.5' "$APP/Info.plist"
-          $PB -c 'Add :CFBundleSupportedPlatforms array' "$APP/Info.plist"
-          $PB -c 'Add :CFBundleSupportedPlatforms:0 string iPhoneOS' "$APP/Info.plist"
-          $PB -c 'Add :UIDeviceFamily array' "$APP/Info.plist"
-          $PB -c 'Add :UIDeviceFamily:0 integer 1' "$APP/Info.plist"
           $PB -c 'Add :CFBundleIdentifier string com.example.PeacekeeperAdvisor.BroadcastExtension' "$EXT/Info.plist"
           $PB -c 'Add :CFBundleExecutable string BroadcastExtension' "$EXT/Info.plist"
           $PB -c 'Add :CFBundleName string BroadcastExtension' "$EXT/Info.plist"
+          $PB -c 'Add :CFBundleDisplayName string 苟分参谋' "$EXT/Info.plist"
           $PB -c 'Add :CFBundlePackageType string XPC!' "$EXT/Info.plist"
-          $PB -c 'Add :CFBundleShortVersionString string 1.0' "$EXT/Info.plist"
-          $PB -c 'Add :CFBundleVersion string 1' "$EXT/Info.plist"
-          $PB -c 'Add :MinimumOSVersion string 15.5' "$EXT/Info.plist"
           $PB -c 'Set :NSExtension:NSExtensionPrincipalClass BroadcastExtension.SampleHandler' "$EXT/Info.plist"
-          ldid -SPeacekeeperAdvisor/PeacekeeperAdvisor.entitlements "$APP/PeacekeeperAdvisor"
-          ldid -SBroadcastExtension/BroadcastExtension.entitlements "$EXT/BroadcastExtension"
+          $PB -c 'Print :NSExtension' "$EXT/Info.plist"
+          plutil -lint "$APP/Info.plist" "$EXT/Info.plist"
           file "$APP/PeacekeeperAdvisor" "$EXT/BroadcastExtension"
+          otool -hv "$EXT/BroadcastExtension" | head -5
+          ldid -SBroadcastExtension/BroadcastExtension.entitlements "$EXT/BroadcastExtension"
+          ldid -SPeacekeeperAdvisor/PeacekeeperAdvisor.entitlements "$APP/PeacekeeperAdvisor"
+          chmod +x "$APP/PeacekeeperAdvisor" "$EXT/BroadcastExtension"
+          find build/Payload -type f | sort
           (cd build && /usr/bin/zip -qry PeacekeeperAdvisor-unsigned.ipa Payload)
           cp build/PeacekeeperAdvisor-unsigned.ipa build/PeacekeeperAdvisor.tipa
           /usr/bin/unzip -l build/PeacekeeperAdvisor.tipa
