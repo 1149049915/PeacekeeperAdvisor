@@ -16,6 +16,8 @@ struct ContentView: View {
     @State private var frameCount = 0
     @State private var lastFrame = "尚未收到画面"
     @State private var timer: Timer?
+    @State private var zoneHint = "等待小地图识别…"
+    @State private var enemyHint = "等待敌人识别…"
 
     private let shared = UserDefaults(suiteName: "group.com.example.PeacekeeperAdvisor")
 
@@ -26,7 +28,7 @@ struct ContentView: View {
                     Text("和平精英 · 苟分参谋")
                         .font(.title2.bold())
                         .frame(maxWidth: .infinity, alignment: .center)
-                    Text("第一阶段原型：屏幕广播 + 本地文字识别")
+                    Text("小地图安全区 + 敌人标记识别 + 寻路建议 + 语音")
                         .font(.footnote).foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
 
@@ -39,15 +41,21 @@ struct ContentView: View {
                         Text(lastFrame).font(.caption).foregroundColor(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    GroupBox(label: Label("苟分提示", systemImage: "lightbulb")) {
+                    GroupBox(label: Label("寻路建议", systemImage: "map")) {
                         Text(latestAdvice).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    GroupBox(label: Label("小地图安全区", systemImage: "circle.dashed")) {
+                        Text(zoneHint).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    GroupBox(label: Label("敌人识别", systemImage: "eye")) {
+                        Text(enemyHint).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     GroupBox(label: Label("识别到的屏幕文字", systemImage: "text.viewfinder")) {
                         Text(latestText.isEmpty ? "暂未识别到文字" : latestText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
                     }
-                    Text("注意：当前是通用 OCR 与保守文字规则原型，不具备可靠的小地图安全区识别、敌人识别或自动寻路能力。提示可能误读，请以游戏画面为准。")
+                    Text("注意：小地图白圈/蓝圈、红色敌方标记为像素启发式识别，寻路为方向建议（不自动操作游戏）。可能误读，请以游戏画面为准。")
                         .font(.caption).foregroundColor(.secondary)
                 }
                 .padding()
@@ -66,6 +74,8 @@ struct ContentView: View {
             latestText = shared.string(forKey: "latestOCR") ?? "等待屏幕广播…"
             latestAdvice = shared.string(forKey: "latestAdvice") ?? "启动广播后，分析结果会显示在这里。"
             frameCount = shared.integer(forKey: "frameCount")
+            zoneHint = shared.string(forKey: "zoneHint") ?? zoneHint
+            enemyHint = shared.string(forKey: "enemyHint") ?? enemyHint
             let stamp = shared.double(forKey: "lastFrameTime")
             lastFrame = "分析帧计数：\(frameCount) · 最近更新：\(stamp > 0 ? Date(timeIntervalSince1970: stamp).formatted(date: .omitted, time: .standard) : "无")"
         }
