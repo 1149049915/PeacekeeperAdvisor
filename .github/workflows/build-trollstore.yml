@@ -1,0 +1,85 @@
+name: Build PeacekeeperAdvisor for TrollStore
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Standard macOS runners are free for public GitHub repositories.
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Show Apple build environment
+        run: |
+          xcodebuild -version
+          xcodebuild -list -project PeacekeeperAdvisor.xcodeproj
+
+      - name: Install ldid
+        run: brew install ldid
+
+      - name: Build unsigned iOS app and ReplayKit extension
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project PeacekeeperAdvisor.xcodeproj \
+            -scheme PeacekeeperAdvisor \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            DEVELOPMENT_TEAM='' \
+            clean build | tee build/xcodebuild.log
+
+      - name: Package unsigned IPA and TrollStore TIPA
+        run: |
+          set -euo pipefail
+          APP="build/DerivedData/Build/Products/Release-iphoneos/PeacekeeperAdvisor.app"
+          EXT="$APP/PlugIns/BroadcastExtension.appex"
+
+          test -d "$APP"
+          test -d "$EXT"
+          test -f "$APP/Info.plist"
+          test -f "$EXT/Info.plist"
+
+          APP_EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
+          EXT_EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$EXT/Info.plist")
+          test -f "$APP/$APP_EXEC"
+          test -f "$EXT/$EXT_EXEC"
+
+          # Add the App Group entitlements required by the app/extension data bridge.
+          ldid -SPeacekeeperAdvisor/PeacekeeperAdvisor.entitlements "$APP/$APP_EXEC"
+          ldid -SBroadcastExtension/BroadcastExtension.entitlements "$EXT/$EXT_EXEC"
+
+          mkdir -p build/package/Payload
+          ditto "$APP" build/package/Payload/PeacekeeperAdvisor.app
+          (
+            cd build/package
+            /usr/bin/zip -qry ../PeacekeeperAdvisor-unsigned.ipa Payload
+          )
+          cp build/PeacekeeperAdvisor-unsigned.ipa build/PeacekeeperAdvisor.tipa
+
+          # Structural checks: this verifies the archive layout, not runtime behavior.
+          /usr/bin/unzip -t build/PeacekeeperAdvisor-unsigned.ipa
+          /usr/bin/unzip -l build/PeacekeeperAdvisor-unsigned.ipa | grep 'Payload/PeacekeeperAdvisor.app/PlugIns/BroadcastExtension.appex/'
+          shasum -a 256 build/PeacekeeperAdvisor-unsigned.ipa build/PeacekeeperAdvisor.tipa
+
+      - name: Upload IPA and TIPA artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PeacekeeperAdvisor-iOS15-TrollStore
+          path: |
+            build/PeacekeeperAdvisor-unsigned.ipa
+            build/PeacekeeperAdvisor.tipa
+            build/xcodebuild.log
+          if-no-files-found: error
+          retention-days: 14
