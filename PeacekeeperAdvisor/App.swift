@@ -69,8 +69,14 @@ struct ContentView: View {
     private func startPolling() {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.example.PeacekeeperAdvisor"),
+               let txt = try? String(contentsOf: dir.appendingPathComponent("state.txt"), encoding: .utf8) {
+                let parts = txt.components(separatedBy: "\n---\n")
+                if parts.count >= 3 { status = parts[0]; latestText = parts[1]; latestAdvice = parts[2] }
+                if parts.count >= 5 { zoneHint = parts[3]; enemyHint = parts[4] }
+            }
             guard let shared = shared else { return }
-            status = shared.string(forKey: "status") ?? "尚未启动屏幕广播"
+            if status == "尚未启动屏幕广播" { status = shared.string(forKey: "status") ?? status }
             latestText = shared.string(forKey: "latestOCR") ?? "等待屏幕广播…"
             latestAdvice = shared.string(forKey: "latestAdvice") ?? "启动广播后，分析结果会显示在这里。"
             frameCount = shared.integer(forKey: "frameCount")
