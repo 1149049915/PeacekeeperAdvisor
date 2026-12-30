@@ -17,13 +17,13 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Record Xcode installations
-  run: |
-    echo "Selected developer directory:"
-    xcode-select -p
-    echo "Xcode version:"
-    xcodebuild -version
-    echo "Installed Xcode apps:"
-    ls -ld /Applications/Xcode*.app || true     
+        run: |
+          echo "Selected developer directory:"
+          xcode-select -p
+          echo "Xcode version:"
+          xcodebuild -version
+          echo "Installed Xcode apps:"
+          ls -ld /Applications/Xcode*.app || true  
       - name: Show Apple build environment
         run: |
           xcodebuild -version
