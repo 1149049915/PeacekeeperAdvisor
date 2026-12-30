@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +21,7 @@ jobs:
           EXT=$APP/PlugIns/BroadcastExtension.appex
           mkdir -p "$EXT"
           xcrun swiftc -O -sdk "$SDK" -target arm64-apple-ios15.5 -parse-as-library -module-name PeacekeeperAdvisor PeacekeeperAdvisor/App.swift -o "$APP/PeacekeeperAdvisor" -framework SwiftUI -framework ReplayKit -framework UIKit
-          xcrun swiftc -O -sdk "$SDK" -target arm64-apple-ios15.5 -parse-as-library -application-extension -module-name BroadcastExtension BroadcastExtension/SampleHandler.swift -o "$EXT/BroadcastExtension" -framework ReplayKit -framework Vision -framework CoreImage -Xlinker -e -Xlinker _NSExtensionMain
+          xcrun swiftc -O -sdk "$SDK" -target arm64-apple-ios15.5 -parse-as-library -application-extension -module-name BroadcastExtension BroadcastExtension/SampleHandler.swift -o "$EXT/BroadcastExtension" -framework ReplayKit -framework Vision -framework CoreImage -framework AVFoundation -Xlinker -e -Xlinker _NSExtensionMain
           cp PeacekeeperAdvisor/Info.plist "$APP/Info.plist"
           cp BroadcastExtension/Info.plist "$EXT/Info.plist"
           PB=/usr/libexec/PlistBuddy
@@ -45,7 +45,7 @@ jobs:
           $PB -c 'Add :CFBundleName string BroadcastExtension' "$EXT/Info.plist"
           $PB -c 'Add :CFBundleDisplayName string 苟分参谋' "$EXT/Info.plist"
           $PB -c 'Add :CFBundlePackageType string XPC!' "$EXT/Info.plist"
-          $PB -c 'Set :NSExtension:NSExtensionPrincipalClass BroadcastExtension.SampleHandler' "$EXT/Info.plist"
+          $PB -c 'Set :NSExtension:NSExtensionPrincipalClass SampleHandler' "$EXT/Info.plist"
           $PB -c 'Print :NSExtension' "$EXT/Info.plist"
           plutil -lint "$APP/Info.plist" "$EXT/Info.plist"
           file "$APP/PeacekeeperAdvisor" "$EXT/BroadcastExtension"
