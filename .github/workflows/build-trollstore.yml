@@ -27,6 +27,7 @@ jobs:
       - name: Build unsigned iOS app and ReplayKit extension
         run: |
           set -o pipefail
+          mkdir -p build
           xcodebuild \
             -project PeacekeeperAdvisor.xcodeproj \
             -scheme PeacekeeperAdvisor \
