@@ -2,6 +2,7 @@ import ReplayKit
 import Vision
 import CoreImage
 import Foundation
+import AVFoundation
 
 /// Stage-1 on-device analyzer. It only examines pixels delivered by ReplayKit;
 /// it does not inspect game memory, network traffic, or automate game controls.
@@ -42,6 +43,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         stateLock.unlock()
         guard shouldAnalyze else { return }
 
+        let vision = FrameVision.analyze(pixelBuffer)
         let request = VNRecognizeTextRequest { [weak self] request, error in
             guard let self = self else { return }
             if let error = error {
@@ -53,10 +55,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let lines = observations.compactMap { $0.topCandidates(1).first?.string }
             let rawText = lines.joined(separator: "\n")
             let parsed = HUDTextParser.parse(rawText)
+            let route = RouteAdvisor.advice(vision: vision, remaining: parsed.remainingPlayers)
             self.publish(status: "正在分析屏幕画面", ocr: rawText,
-                         advice: parsed.advice, count: count,
+                         advice: route, count: count,
                          remaining: parsed.remainingPlayers,
-                         zoneHint: parsed.zoneHint)
+                         zoneHint: vision.zoneText, enemyHint: vision.enemyText, routeHint: route)
+            self.speakIfNeeded(route)
         }
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
@@ -70,8 +74,20 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
     }
 
+    private let synth = AVSpeechSynthesizer()
+    private var lastSpoken = ""
+    private var lastSpeakTime = Date.distantPast
+    private func speakIfNeeded(_ text: String) {
+        let now = Date()
+        guard text != lastSpoken, now.timeIntervalSince(lastSpeakTime) > 12 else { return }
+        lastSpoken = text; lastSpeakTime = now
+        let u = AVSpeechUtterance(string: text)
+        u.voice = AVSpeechSynthesisVoice(language: "zh-CN"); u.rate = 0.52
+        synth.speak(u)
+    }
     private func publish(status: String, ocr: String, advice: String, count: Int? = nil,
-                         remaining: Int? = nil, zoneHint: String? = nil) {
+                         remaining: Int? = nil, zoneHint: String? = nil,
+                         enemyHint: String? = nil, routeHint: String? = nil) {
         guard let defaults = UserDefaults(suiteName: suiteName) else { return }
         defaults.set(status, forKey: "status")
         defaults.set(ocr, forKey: "latestOCR")
@@ -82,6 +98,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
         else { defaults.removeObject(forKey: "remainingPlayers") }
         if let zoneHint = zoneHint { defaults.set(zoneHint, forKey: "zoneHint") }
         else { defaults.removeObject(forKey: "zoneHint") }
+        if let v = enemyHint { defaults.set(v, forKey: "enemyHint") }
+        if let v = routeHint { defaults.set(v, forKey: "routeHint") }
     }
 }
 
@@ -130,5 +148,131 @@ private enum HUDTextParser {
             return String(text[captureRange])
         }
         return nil
+    }
+}
+
+/// Pixel heuristics on ReplayKit frames: minimap safe-zone ring (white/blue),
+/// red enemy markers / damage direction arcs, and compass route advice.
+/// Calibrated roughly for Peace Elite landscape HUD; reports confidence text.
+struct VisionResult {
+    var zoneText: String
+    var enemyText: String
+    var zoneDirection: String?   // compass dir toward safe-zone center
+    var zoneDistance: Double     // 0 near .. 1 far (relative)
+    var insideZone: Bool?
+    var enemyDirections: [String]
+    var enemyCount: Int
+}
+
+enum FrameVision {
+    static func analyze(_ pb: CVPixelBuffer) -> VisionResult {
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+        guard let base = CVPixelBufferGetBaseAddress(pb), w > 100, h > 100 else {
+            return VisionResult(zoneText: "画面太小，无法分析小地图", enemyText: "未分析", zoneDirection: nil, zoneDistance: 0, insideZone: nil, enemyDirections: [], enemyCount: 0)
+        }
+        let bpr = CVPixelBufferGetBytesPerRow(pb)
+        let fmt = CVPixelBufferGetPixelFormatType(pb)
+        let isBGRA = fmt == kCVPixelFormatType_32BGRA
+        func px(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+            let p = base.advanced(by: y * bpr + x * 4).assumingMemoryBound(to: UInt8.self)
+            return isBGRA ? (Int(p[2]), Int(p[1]), Int(p[0])) : (Int(p[0]), Int(p[1]), Int(p[2]))
+        }
+        // Minimap: top-left square, approx x 1.5%-23% of width (landscape), y 2%-40% height
+        let mx0 = Int(Double(w) * 0.015), mx1 = Int(Double(w) * 0.23)
+        let my0 = Int(Double(h) * 0.02), my1 = my0 + (mx1 - mx0)
+        let cx = Double(mx0 + mx1) / 2, cy = Double(my0 + min(my1, h - 1)) / 2
+        var ringX = 0.0, ringY = 0.0, ringN = 0, blueN = 0, total = 0
+        var y = my0
+        while y < min(my1, h) {
+            var x = mx0
+            while x < mx1 {
+                let (r, g, b) = px(x, y); total += 1
+                let white = r > 225 && g > 225 && b > 225
+                let blueRing = b > 170 && b - r > 60 && g > 90
+                if white { ringX += Double(x); ringY += Double(y); ringN += 1 }
+                if blueRing { blueN += 1 }
+                x += 3
+            }
+            y += 3
+        }
+        var zoneDir: String? = nil, zoneDist = 0.0, inside: Bool? = nil
+        var zoneText = "小地图未识别到安全区白圈，请确认小地图展开"
+        if ringN > 40 {
+            let rx = ringX / Double(ringN), ry = ringY / Double(ringN)
+            let dx = rx - cx, dy = ry - cy
+            let half = Double(mx1 - mx0) / 2
+            zoneDist = min(1.0, (dx * dx + dy * dy).squareRoot() / half)
+            // Ring pixels surrounding center => inside; centroid offset far => outside toward centroid
+            inside = zoneDist < 0.35
+            if zoneDist >= 0.12 { zoneDir = compass(dx: dx, dy: dy) }
+            zoneText = inside! ? "小地图：大概率在安全区内，白圈中心偏移\(Int(zoneDist*100))%"
+                               : "小地图：大概率在圈外，安全区中心在\(zoneDir ?? "前方")，相对距离\(Int(zoneDist*100))%"
+            if blueN > total / 20 { zoneText += "；蓝圈占比高，尽快进圈" }
+        }
+        // Enemy red markers: scan center+edges, grid-cluster saturated red
+        var cells = Set<Int>(); var redByDir: [String: Int] = [:]
+        var yy = Int(Double(h) * 0.05)
+        while yy < Int(Double(h) * 0.85) {
+            var xx = Int(Double(w) * 0.05)
+            while xx < Int(Double(w) * 0.95) {
+                let (r, g, b) = px(xx, yy)
+                if r > 180 && r - g > 90 && r - b > 90 {
+                    // exclude minimap interior (own markers) top-left
+                    if !(xx < mx1 && yy < my1) {
+                        cells.insert((yy / 60) * 100 + xx / 60)
+                        let d = compass(dx: Double(xx - w/2), dy: Double(yy - h/2))
+                        redByDir[d, default: 0] += 1
+                    }
+                }
+                xx += 4
+            }
+            yy += 4
+        }
+        let dirs = redByDir.filter { $0.value >= 8 }.sorted { $0.value > $1.value }.map { $0.key }
+        let enemyText = dirs.isEmpty ? "未识别到红色敌方标记（不等于安全）"
+            : "疑似敌方标记/受击方向：\(dirs.joined(separator: "、"))，红色簇\(cells.count)处，勿暴露"
+        return VisionResult(zoneText: zoneText, enemyText: enemyText, zoneDirection: zoneDir,
+                            zoneDistance: zoneDist, insideZone: inside,
+                            enemyDirections: dirs, enemyCount: cells.count)
+    }
+    static func compass(dx: Double, dy: Double) -> String {
+        let a = atan2(-dy, dx) * 180 / .pi  // screen y down
+        switch a {
+        case 67.5..<112.5: return "正前方(北)"
+        case 22.5..<67.5: return "右前方(东北)"
+        case -22.5..<22.5: return "右侧(东)"
+        case -67.5..<(-22.5): return "右后方(东南)"
+        case -112.5..<(-67.5): return "正后方(南)"
+        case -157.5..<(-112.5): return "左后方(西南)"
+        case 112.5..<157.5: return "左前方(西北)"
+        default: return "左侧(西)"
+        }
+    }
+}
+
+enum RouteAdvisor {
+    static func advice(vision v: VisionResult, remaining: Int?) -> String {
+        var parts: [String] = []
+        if let inside = v.insideZone {
+            if inside {
+                parts.append("在圈内：贴边找掩体，别站开阔地，提前看好下一圈转移路线")
+            } else if let d = v.zoneDirection {
+                let urgency = v.zoneDistance > 0.6 ? "距离远，立刻转移" : "开始向圈内转移"
+                parts.append("\(urgency)：朝\(d)走，沿掩体/房区/反斜坡推进，避开大路和开阔地，进圈后立刻找新掩体")
+            }
+        } else {
+            parts.append("安全区位置未识别：打开小地图确认白圈，提前转移别等毒逼")
+        }
+        if !v.enemyDirections.isEmpty {
+            parts.append("敌情在\(v.enemyDirections.joined(separator: "、"))：先找掩体，别主动开枪暴露，能绕就绕")
+        }
+        if let r = remaining {
+            if r <= 5 { parts.append("剩\(r)人决赛：极慢移动，贴边防侧后，不为击杀暴露") }
+            else if r <= 10 { parts.append("剩\(r)人：进决赛准备，停搜物资，贴边隐蔽") }
+            else if r <= 20 { parts.append("剩\(r)人：减少主动交战，保位置") }
+        }
+        return parts.joined(separator: "。") + "。"
     }
 }
