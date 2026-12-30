@@ -6,6 +6,7 @@ import AVFoundation
 
 /// Stage-1 on-device analyzer. It only examines pixels delivered by ReplayKit;
 /// it does not inspect game memory, network traffic, or automate game controls.
+@objc(SampleHandler)
 final class SampleHandler: RPBroadcastSampleHandler {
     private let suiteName = "group.com.example.PeacekeeperAdvisor"
     private var frameCount = 0
@@ -14,7 +15,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let stateLock = NSLock()
 
     override func broadcastStarted(withSetupInfo setupInfo: [String : NSObject]?) {
-        publish(status: "屏幕广播已启动，等待游戏画面…", ocr: "", advice: "请切换到和平精英。")
+        // Keep startup minimal/async: blocking here makes the system picker spin forever.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            self?.publish(status: "屏幕广播已启动，等待游戏画面…", ocr: "", advice: "请切换到和平精英。")
+        }
     }
 
     override func broadcastPaused() {
@@ -74,7 +78,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
     }
 
-    private let synth = AVSpeechSynthesizer()
+    private lazy var synth = AVSpeechSynthesizer()
     private var lastSpoken = ""
     private var lastSpeakTime = Date.distantPast
     private func speakIfNeeded(_ text: String) {
@@ -100,6 +104,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         else { defaults.removeObject(forKey: "zoneHint") }
         if let v = enemyHint { defaults.set(v, forKey: "enemyHint") }
         if let v = routeHint { defaults.set(v, forKey: "routeHint") }
+        defaults.synchronize()
     }
 }
 
