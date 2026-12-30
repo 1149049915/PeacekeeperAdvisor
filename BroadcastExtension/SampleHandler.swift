@@ -18,6 +18,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         // Keep startup minimal/async: blocking here makes the system picker spin forever.
         DispatchQueue.global(qos: .utility).async { [weak self] in
             self?.publish(status: "屏幕广播已启动，等待游戏画面…", ocr: "", advice: "请切换到和平精英。")
+            self?.speakForce("苟分参谋已启动")
         }
     }
 
@@ -81,13 +82,18 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private lazy var synth = AVSpeechSynthesizer()
     private var lastSpoken = ""
     private var lastSpeakTime = Date.distantPast
+    private func speakForce(_ text: String) {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .voicePrompt, options: [.mixWithOthers, .duckOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let u = AVSpeechUtterance(string: text)
+        u.voice = AVSpeechSynthesisVoice(language: "zh-CN"); u.rate = 0.52; u.volume = 1.0
+        synth.speak(u)
+    }
     private func speakIfNeeded(_ text: String) {
         let now = Date()
         guard text != lastSpoken, now.timeIntervalSince(lastSpeakTime) > 12 else { return }
         lastSpoken = text; lastSpeakTime = now
-        let u = AVSpeechUtterance(string: text)
-        u.voice = AVSpeechSynthesisVoice(language: "zh-CN"); u.rate = 0.52
-        synth.speak(u)
+        speakForce(text)
     }
     private func publish(status: String, ocr: String, advice: String, count: Int? = nil,
                          remaining: Int? = nil, zoneHint: String? = nil,
