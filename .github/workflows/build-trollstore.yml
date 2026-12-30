@@ -1,109 +1,59 @@
 name: Build PeacekeeperAdvisor for TrollStore
-
 on:
   workflow_dispatch:
-
+  push:
+    branches: [main]
 permissions:
   contents: read
-
 jobs:
   build:
-    # Standard macOS runners are free for public GitHub repositories.
     runs-on: macos-26
     timeout-minutes: 30
-
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Record Xcode installations
-        run: |
-          echo "Selected developer directory:"
-          xcode-select -p
-          echo "Xcode version:"
-          xcodebuild -version
-          echo "Installed Xcode apps:"
-          ls -ld /Applications/Xcode*.app || true  
-      - name: Show Apple build environment
-        run: |
-          xcodebuild -version
-          xcodebuild -list -project PeacekeeperAdvisor.xcodeproj
-
+      - uses: actions/checkout@v4
       - name: Install ldid
         run: brew install ldid
-
-      - name: Build unsigned iOS app and ReplayKit extension
+      - name: Build manually with swiftc
         run: |
-          set -o pipefail
-          mkdir -p build
-          xcodebuild \
-            -project PeacekeeperAdvisor.xcodeproj \
-            -scheme PeacekeeperAdvisor \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY='' \
-            DEVELOPMENT_TEAM='' \
-            clean build | tee build/xcodebuild.log
-
-      - name: Collect Xcode diagnostics
-        if: always()
-        run: |
-          mkdir -p build/diagnostics
-          cp -R ~/Library/Logs/DiagnosticReports/. build/diagnostics/ 2>/dev/null || true
-          cp build/xcodebuild.log build/diagnostics/ 2>/dev/null || true
-
-      - name: Upload Xcode diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: xcode-diagnostics
-          path: build/diagnostics
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Package unsigned IPA and TrollStore TIPA
-        run: |
-          set -euo pipefail
-          APP="build/DerivedData/Build/Products/Release-iphoneos/PeacekeeperAdvisor.app"
-          EXT="$APP/PlugIns/BroadcastExtension.appex"
-
-          test -d "$APP"
-          test -d "$EXT"
-          test -f "$APP/Info.plist"
-          test -f "$EXT/Info.plist"
-
-          APP_EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
-          EXT_EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$EXT/Info.plist")
-          test -f "$APP/$APP_EXEC"
-          test -f "$EXT/$EXT_EXEC"
-
-          # Add the App Group entitlements required by the app/extension data bridge.
-          ldid -SPeacekeeperAdvisor/PeacekeeperAdvisor.entitlements "$APP/$APP_EXEC"
-          ldid -SBroadcastExtension/BroadcastExtension.entitlements "$EXT/$EXT_EXEC"
-
-          mkdir -p build/package/Payload
-          ditto "$APP" build/package/Payload/PeacekeeperAdvisor.app
-          (
-            cd build/package
-            /usr/bin/zip -qry ../PeacekeeperAdvisor-unsigned.ipa Payload
-          )
+          set -euxo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          APP=build/Payload/PeacekeeperAdvisor.app
+          EXT=$APP/PlugIns/BroadcastExtension.appex
+          mkdir -p "$EXT"
+          xcrun swiftc -O -sdk "$SDK" -target arm64-apple-ios15.5 -parse-as-library -module-name PeacekeeperAdvisor PeacekeeperAdvisor/App.swift -o "$APP/PeacekeeperAdvisor" -framework SwiftUI -framework ReplayKit -framework UIKit
+          xcrun swiftc -O -sdk "$SDK" -target arm64-apple-ios15.5 -parse-as-library -application-extension -emit-library -module-name BroadcastExtension BroadcastExtension/SampleHandler.swift -o "$EXT/BroadcastExtension" -framework ReplayKit -framework Vision -framework CoreImage -Xlinker -e -Xlinker _NSExtensionMain
+          cp PeacekeeperAdvisor/Info.plist "$APP/Info.plist"
+          cp BroadcastExtension/Info.plist "$EXT/Info.plist"
+          PB=/usr/libexec/PlistBuddy
+          $PB -c 'Add :CFBundleIdentifier string com.example.PeacekeeperAdvisor' "$APP/Info.plist"
+          $PB -c 'Add :CFBundleExecutable string PeacekeeperAdvisor' "$APP/Info.plist"
+          $PB -c 'Add :CFBundleName string PeacekeeperAdvisor' "$APP/Info.plist"
+          $PB -c 'Add :CFBundlePackageType string APPL' "$APP/Info.plist"
+          $PB -c 'Add :CFBundleShortVersionString string 1.0' "$APP/Info.plist"
+          $PB -c 'Add :CFBundleVersion string 1' "$APP/Info.plist"
+          $PB -c 'Add :MinimumOSVersion string 15.5' "$APP/Info.plist"
+          $PB -c 'Add :CFBundleSupportedPlatforms array' "$APP/Info.plist"
+          $PB -c 'Add :CFBundleSupportedPlatforms:0 string iPhoneOS' "$APP/Info.plist"
+          $PB -c 'Add :UIDeviceFamily array' "$APP/Info.plist"
+          $PB -c 'Add :UIDeviceFamily:0 integer 1' "$APP/Info.plist"
+          $PB -c 'Add :CFBundleIdentifier string com.example.PeacekeeperAdvisor.BroadcastExtension' "$EXT/Info.plist"
+          $PB -c 'Add :CFBundleExecutable string BroadcastExtension' "$EXT/Info.plist"
+          $PB -c 'Add :CFBundleName string BroadcastExtension' "$EXT/Info.plist"
+          $PB -c 'Add :CFBundlePackageType string XPC!' "$EXT/Info.plist"
+          $PB -c 'Add :CFBundleShortVersionString string 1.0' "$EXT/Info.plist"
+          $PB -c 'Add :CFBundleVersion string 1' "$EXT/Info.plist"
+          $PB -c 'Add :MinimumOSVersion string 15.5' "$EXT/Info.plist"
+          $PB -c 'Set :NSExtension:NSExtensionPrincipalClass BroadcastExtension.SampleHandler' "$EXT/Info.plist"
+          ldid -SPeacekeeperAdvisor/PeacekeeperAdvisor.entitlements "$APP/PeacekeeperAdvisor"
+          ldid -SBroadcastExtension/BroadcastExtension.entitlements "$EXT/BroadcastExtension"
+          file "$APP/PeacekeeperAdvisor" "$EXT/BroadcastExtension"
+          (cd build && /usr/bin/zip -qry PeacekeeperAdvisor-unsigned.ipa Payload)
           cp build/PeacekeeperAdvisor-unsigned.ipa build/PeacekeeperAdvisor.tipa
-
-          # Structural checks: this verifies the archive layout, not runtime behavior.
-          /usr/bin/unzip -t build/PeacekeeperAdvisor-unsigned.ipa
-          /usr/bin/unzip -l build/PeacekeeperAdvisor-unsigned.ipa | grep 'Payload/PeacekeeperAdvisor.app/PlugIns/BroadcastExtension.appex/'
-          shasum -a 256 build/PeacekeeperAdvisor-unsigned.ipa build/PeacekeeperAdvisor.tipa
-
-      - name: Upload IPA and TIPA artifacts
-        uses: actions/upload-artifact@v4
+          /usr/bin/unzip -l build/PeacekeeperAdvisor.tipa
+      - uses: actions/upload-artifact@v4
         with:
           name: PeacekeeperAdvisor-iOS15-TrollStore
           path: |
             build/PeacekeeperAdvisor-unsigned.ipa
             build/PeacekeeperAdvisor.tipa
-            build/xcodebuild.log
           if-no-files-found: error
-          retention-days: 14
